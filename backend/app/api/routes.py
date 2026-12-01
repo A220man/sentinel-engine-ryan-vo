@@ -342,23 +342,32 @@ async def stats(db: AsyncSession = Depends(get_db)):
 
 @api_router.get("/auth/login")
 async def auth_login(request: Request) -> Dict[str, str]:
-    """Initiate OIDC login - redirect to Keycloak."""
-    import secrets, os
+    """Initiate OIDC login - redirect to Keycloak with PKCE."""
+    import os
+    from fastapi.responses import RedirectResponse
+
+    # Generate PKCE code verifier and challenge
+    code_verifier, code_challenge = _generate_pkce()
+
+    # Store verifier keyed by state for the callback to retrieve
+    state = secrets.token_hex(16)
+    _store_pkce_verifier(state, code_verifier)
+
     auth_url = f"{OIDC_ISSUER}/protocol/openid-connect/authorize"
     params = (
         f"?client_id={KEYCLOAK_CLIENT_ID}"
         f"&redirect_uri={os.environ.get('FRONTEND_URL', 'http://localhost:5173')}/auth/callback"
         f"&response_type=code"
         f"&scope=openid profile email"
-        f"&state={secrets.token_hex(16)}"
-        f"&code_challenge={os.environ.get('PKCE_CHALLENGE', 'challenge')}"
+        f"&state={state}"
+        f"&code_challenge={code_challenge}"
         f"&code_challenge_method=S256"
     )
-    from fastapi.responses import RedirectResponse
+
     response = RedirectResponse(url=auth_url + params)
     response.set_cookie(
-        key="auth_state",
-        value=params.split("state=")[1].split("&")[0],
+        key=AUTH_COOKIE_NAME_STATE,
+        value=state,
         httponly=True,
         samesite="lax",
         secure=False,
@@ -368,15 +377,23 @@ async def auth_login(request: Request) -> Dict[str, str]:
 
 @api_router.get("/auth/callback")
 async def auth_callback(request: Request) -> Dict[str, str]:
-    """Handle Keycloak callback - exchange code for token."""
+    """Handle Keycloak callback - exchange code for token with PKCE."""
     code = request.query_params.get("code")
     state = request.query_params.get("state")
-    stored_state = request.cookies.get("auth_state")
+    stored_state = request.cookies.get(AUTH_COOKIE_NAME_STATE)
 
     if not code or not state or not stored_state or state != stored_state:
         raise HTTPException(
             status_code=400,
             detail="Invalid callback parameters - CSRF state mismatch",
+        )
+
+    # Retrieve PKCE code verifier
+    code_verifier = _retrieve_pkce_verifier(state)
+    if not code_verifier:
+        raise HTTPException(
+            status_code=400,
+            detail="PKCE code verifier expired or mismatched",
         )
 
     import httpx
@@ -389,6 +406,7 @@ async def auth_callback(request: Request) -> Dict[str, str]:
                 "code": code,
                 "client_id": KEYCLOAK_CLIENT_ID,
                 "client_secret": KEYCLOAK_CLIENT_SECRET,
+                "code_verifier": code_verifier,
                 "redirect_uri": os.environ.get('FRONTEND_URL', 'http://localhost:5173') + "/auth/callback",
             },
         )
@@ -405,14 +423,14 @@ async def auth_callback(request: Request) -> Dict[str, str]:
 
     response = RedirectResponse(url="/")
     response.set_cookie(
-        key="sentinel_session",
+        key=AUTH_COOKIE_NAME,
         value=id_token,
         httponly=True,
         samesite="lax",
         secure=False,
-        max_age=86400,
+        max_age=AUTH_COOKIE_MAX_AGE,
     )
-    response.delete_cookie("auth_state")
+    response.delete_cookie(AUTH_COOKIE_NAME_STATE)
     return {"redirect": "/"}
 
 
