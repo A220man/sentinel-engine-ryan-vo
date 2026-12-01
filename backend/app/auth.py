@@ -4,6 +4,9 @@ from jose import jwt, JWTError
 from typing import Optional, Dict, Any
 import time
 import os
+import hashlib
+import base64
+import secrets
 
 # OIDC configuration - these would typically come from settings
 # Keycloak configuration
@@ -16,9 +19,47 @@ OIDC_AUDIENCE: str = os.environ.get("OIDC_AUDIENCE", "sentinel-api")
 
 # Cookie settings for session
 AUTH_COOKIE_NAME: str = "sentinel_session"
+AUTH_COOKIE_NAME_STATE: str = "auth_state"
 AUTH_COOKIE_MAX_AGE: int = 86400  # 24 hours
 AUTH_COOKIE_SAMESITE: str = "lax"
 AUTH_COOKIE_SECURE: bool = False  # Set True in production with HTTPS
+
+# In-memory PKCE code verifier store (keyed by state)
+# In production, replace with Redis or database with TTL cleanup
+_pkce_verifiers: Dict[str, str] = {}
+
+
+def _b64url_encode(data: bytes) -> str:
+    """Base64url encode without padding."""
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+def _generate_pkce() -> tuple[str, str]:
+    """Generate PKCE code verifier and challenge.
+    
+    Returns (code_verifier, code_challenge).
+    code_verifier: high-entropy random string (43-128 characters)
+    code_challenge: S256 hash of verifier, base64url encoded
+    """
+    # code_verifier: 32 bytes random, base64url encoded = 43 chars (without padding)
+    code_verifier = _b64url_encode(secrets.token_bytes(32))
+    # Ensure it's within the allowed length (43-128 chars for base64url of 32 bytes)
+    # If too short, pad; if too long, truncate (shouldn't happen with 32 bytes)
+    
+    # code_challenge: S256 = base64url(SHA256(code_verifier))
+    code_challenge = _b64url_encode(hashlib.sha256(code_verifier.encode("ascii")).digest())
+    
+    return code_verifier, code_challenge
+
+
+def _store_pkce_verifier(state: str, code_verifier: str) -> None:
+    """Store the PKCE code verifier keyed by state."""
+    _pkce_verifiers[state] = code_verifier
+
+
+def _retrieve_pkce_verifier(state: str) -> Optional[str]:
+    """Retrieve and remove the PKCE code verifier keyed by state."""
+    return _pkce_verifiers.pop(state, None)
 
 
 def _get_keycloak_jwks_url() -> str:
