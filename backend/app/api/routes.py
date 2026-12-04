@@ -447,6 +447,7 @@ async def auth_logout(response: Response) -> Dict[str, str]:
 @api_router.get("/auth/me")
 async def auth_me(request: Request) -> Dict[str, Any]:
     """Return current user info from the auth cookie."""
+    from app.auth import UserInfo
     token = request.cookies.get("sentinel_session")
     if not token:
         raise HTTPException(status_code=401, detail="Not authenticated")
@@ -457,11 +458,12 @@ async def auth_me(request: Request) -> Dict[str, Any]:
             options={"verify_signature": False},
             audience=OIDC_AUDIENCE,
         )
+        user = UserInfo(payload)
         return {
-            "sub": payload.get("sub", ""),
-            "email": payload.get("email", ""),
-            "name": payload.get("name", ""),
-            "role": payload.get("role", "viewer"),
+            "sub": user.sub,
+            "email": user.email,
+            "name": user.name,
+            "role": user.role,
         }
     except JWTError:
         raise HTTPException(status_code=401, detail="Invalid authentication token")
