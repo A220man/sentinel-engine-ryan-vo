@@ -338,45 +338,6 @@ async def stats(db: AsyncSession = Depends(get_db)):
 
 
 
-# --- OIDC Authentication Routes ---
-
-@api_router.get("/auth/login")
-async def auth_login(request: Request) -> Dict[str, str]:
-    """Initiate OIDC login - redirect to Keycloak with PKCE."""
-    import os
-    from fastapi.responses import RedirectResponse
-
-    # Generate PKCE code verifier and challenge
-    code_verifier, code_challenge = _generate_pkce()
-
-    # Store verifier keyed by state for the callback to retrieve
-    state = secrets.token_hex(16)
-    _store_pkce_verifier(state, code_verifier)
-
-    auth_url = f"{OIDC_ISSUER}/protocol/openid-connect/authorize"
-    params = (
-        f"?client_id={KEYCLOAK_CLIENT_ID}"
-        f"&redirect_uri={os.environ.get('FRONTEND_URL', 'http://localhost:5173')}/auth/callback"
-        f"&response_type=code"
-        f"&scope=openid profile email"
-        f"&state={state}"
-        f"&code_challenge={code_challenge}"
-        f"&code_challenge_method=S256"
-    )
-
-    response = RedirectResponse(url=auth_url + params)
-    response.set_cookie(
-        key=AUTH_COOKIE_NAME_STATE,
-        value=state,
-        httponly=True,
-        samesite="lax",
-        secure=False,
-    )
-    return {"auth_url": auth_url + params}
-
-
-@api_router.get("/auth/callback")
-async def auth_callback(request: Request) -> Dict[str, str]:
     """Handle Keycloak callback - exchange code for token with PKCE."""
     code = request.query_params.get("code")
     state = request.query_params.get("state")

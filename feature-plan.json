@@ -97,7 +97,7 @@
     {
       "id": "oidc-auth",
       "title": "OIDC authentication with Keycloak",
-      "status": "planned",
+      "status": "in_progress",
       "acceptance": [
         "OIDC authorization-code flow with PKCE",
         "HttpOnly SameSite cookies for session",
@@ -113,6 +113,7 @@
         "docker-compose.yaml"
       ],
       "tests": [
+        "backend/tests/test_auth.py",
         "backend/tests/test_auth.py"
       ]
     },

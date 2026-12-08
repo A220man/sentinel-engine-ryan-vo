@@ -72,7 +72,7 @@ Tests: `backend/tests/test_streaming.py`
 
 ### oidc-auth — OIDC authentication with Keycloak
 
-Status: planned
+Status: in_progress
 
 Acceptance:
 - OIDC authorization-code flow with PKCE
@@ -84,7 +84,7 @@ Acceptance:
 
 Implementation: `backend/app/api/routes.py`, `backend/app/core/config.py`, `keycloak/realm-export.json`, `docker-compose.yaml`
 
-Tests: `backend/tests/test_auth.py`
+Tests: `backend/tests/test_auth.py`, `backend/tests/test_auth.py`
 
 ### full-dashboard — Complete dashboard UI with management features
 
