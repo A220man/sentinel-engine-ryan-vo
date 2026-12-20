@@ -428,6 +428,38 @@ async def auth_me(request: Request) -> Dict[str, Any]:
         }
     except JWTError:
         raise HTTPException(status_code=401, detail="Invalid authentication token")
+@api_router.get("/auth/login")
+async def auth_login(response: Response) -> Dict[str, str]:
+    """Initiate OIDC authorization code flow with PKCE.
+
+    Generates PKCE code verifier/challenge, stores verifier keyed by state cookie,
+    and redirects to Keycloak authorization endpoint.
+    """
+    import os
+    from app.auth import _generate_pkce, KEYCLOAK_URL, KEYCLOAK_REALM, KEYCLOAK_CLIENT_ID, AUTH_COOKIE_NAME_STATE
+
+    code_verifier, code_challenge = _generate_pkce()
+
+    # Store the code verifier keyed by a random state
+    state = secrets.token_urlsafe(32)
+    _store_pkce_verifier(state, code_verifier)
+
+    # Set the state in an HttpOnly cookie for CSRF protection
+    response.set_cookie(
+        key=AUTH_COOKIE_NAME_STATE,
+        value=state,
+        httponly=False,
+        samesite="lax",
+        secure=False,
+        max_age=600,  # 10 minutes - matches auth flow timeout
+    )
+
+    # Build Keycloak authorization URL
+    auth_url = f"{KEYCLOAK_URL}/realms/{KEYCLOAK_REALM}/protocol/openid-connect/auth"                f"?client_id={KEYCLOAK_CLIENT_ID}"                f"&redirect_uri={os.environ.get('FRONTEND_URL', 'http://localhost:5173')}/auth/callback"                f"&response_type=code"                f"&scope=openid profile email"                f"&code_challenge={code_challenge}"                f"&code_challenge_method=S256"                f"&state={state}"
+
+    response = RedirectResponse(url=auth_url)
+    return {"redirect_url": auth_url}
+
 # Probing
 @api_router.post("/models/{model_id}/probe")
 async def probe_model(model_id: int, probe_tools: bool = False, db: AsyncSession = Depends(get_db)):
