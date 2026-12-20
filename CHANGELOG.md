@@ -1,6 +1,13 @@
 # Changelog
 
+## 1.12.0 — work-in-progress checkpoint
+
+Partial code published for continued development. Known issues: STATUS.md.
+
 ## 1.11.0 — work-in-progress checkpoint
+
+### Added
+- `/v1/auth/login` endpoint: OIDC authorization-code flow with PKCE initiation\n  - Generates PKCE code verifier/challenge\n  - Stores verifier in state cookie for CSRF protection\n  - Redirects to Keycloak authorization endpoint
 
 Partial code published for continued development. Known issues: STATUS.md.
 
