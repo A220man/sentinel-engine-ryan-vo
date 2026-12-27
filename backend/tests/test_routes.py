@@ -162,3 +162,29 @@ async def test_stats_endpoint(test_db, db_session: AsyncSession):
         assert data["models"] >= 1
         assert data["api_keys"] >= 1
         assert data["platforms"] >= 1
+
+@pytest.mark.asyncio
+async def test_create_api_key_unauthenticated(test_db):
+    """Create key without authentication should return 401."""
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        # First create a platform
+        platform_resp = await client.post("/v1/platforms", json={
+            "name": "openai",
+            "display_name": "OpenAI",
+            "base_url": "https://api.openai.com/v1",
+            "adapter_type": "openai-compatible"
+        })
+        assert platform_resp.status_code == 200
+        platform_id = platform_resp.json()["id"]
+
+        # Now try to create a key without authentication
+        response = await client.post(
+            "/v1/keys",
+            json={
+                "platform_id": platform_id,
+                "name": "Test Key",
+                "key": "sk-test123",
+                "scope": "chat"
+            }
+        )
+        assert response.status_code == 401, f"Expected 401 unauthenticated, got {response.status_code}"
