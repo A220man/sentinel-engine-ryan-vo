@@ -41,10 +41,20 @@ def _generate_pkce() -> tuple[str, str]:
     code_verifier: high-entropy random string (43-128 characters)
     code_challenge: S256 hash of verifier, base64url encoded
     """
+    import hashlib
+    import base64
+    
     # code_verifier: 32 bytes random, base64url encoded = 43 chars (without padding)
     code_verifier = _b64url_encode(secrets.token_bytes(32))
-    # Ensure it's within the allowed length (43-128 chars for base64url of 32 bytes)
-    # If too short, pad; if too long, truncate (shouldn't happen with 32 bytes)
+    
+    # Validate code verifier length per PKCE spec (RFC 7636): 43-128 characters
+    # 32 bytes base64url = 43 chars, which is the minimum recommended length
+    code_verifier_len = len(code_verifier)
+    if code_verifier_len < 43 or code_verifier_len > 128:
+        raise ValueError(
+            f"PKCE code verifier length ({code_verifier_len}) "
+            f"is outside the allowed range [43, 128]"
+        )
     
     # code_challenge: S256 = base64url(SHA256(code_verifier))
     code_challenge = _b64url_encode(hashlib.sha256(code_verifier.encode("ascii")).digest())

@@ -46,6 +46,20 @@ async def test_pkce_verifier_store_and_retrieve():
 
 
 @pytest.mark.asyncio
+async def test_pkce_code_verifier_length():
+    """Test that PKCE code verifier length is within the allowed range.
+    
+    Per RFC 7636, the code verifier must be 43-128 characters (base64url).
+    """
+    code_verifier, code_challenge = _generate_pkce()
+    code_verifier_len = len(code_verifier)
+    assert 43 <= code_verifier_len <= 128, \
+        f"Code verifier length {code_verifier_len} outside range [43, 128]"
+    code_challenge_len = len(code_challenge)
+    assert code_challenge_len >= 43, \
+        f"Code challenge length {code_challenge_len} too short"
+
+@pytest.mark.asyncio
 async def test_user_info_creation():
     """Test that UserInfo can be created from a JWT payload."""
     # Test with a minimal payload
