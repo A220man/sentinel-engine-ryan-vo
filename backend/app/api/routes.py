@@ -338,63 +338,6 @@ async def stats(db: AsyncSession = Depends(get_db)):
 
 
 
-    """Handle Keycloak callback - exchange code for token with PKCE."""
-    code = request.query_params.get("code")
-    state = request.query_params.get("state")
-    stored_state = request.cookies.get(AUTH_COOKIE_NAME_STATE)
-
-    if not code or not state or not stored_state or state != stored_state:
-        raise HTTPException(
-            status_code=400,
-            detail="Invalid callback parameters - CSRF state mismatch",
-        )
-
-    # Retrieve PKCE code verifier
-    code_verifier = _retrieve_pkce_verifier(state)
-    if not code_verifier:
-        raise HTTPException(
-            status_code=400,
-            detail="PKCE code verifier expired or mismatched",
-        )
-
-    import httpx
-    token_url = f"{OIDC_ISSUER}/protocol/openid-connect/token"
-    async with httpx.AsyncClient() as async_client:
-        token_response = await async_client.post(
-            token_url,
-            data={
-                "grant_type": "authorization_code",
-                "code": code,
-                "client_id": KEYCLOAK_CLIENT_ID,
-                "client_secret": KEYCLOAK_CLIENT_SECRET,
-                "code_verifier": code_verifier,
-                "redirect_uri": os.environ.get('FRONTEND_URL', 'http://localhost:5173') + "/auth/callback",
-            },
-        )
-    tokens = token_response.json()
-    id_token = tokens.get("id_token")
-    if not id_token:
-        raise HTTPException(status_code=400, detail="No ID token")
-
-    payload = jwt.decode(
-        id_token,
-        options={"verify_signature": False},
-        audience=OIDC_AUDIENCE,
-    )
-
-    response = RedirectResponse(url="/")
-    response.set_cookie(
-        key=AUTH_COOKIE_NAME,
-        value=id_token,
-        httponly=True,
-        samesite="lax",
-        secure=False,
-        max_age=AUTH_COOKIE_MAX_AGE,
-    )
-    response.delete_cookie(AUTH_COOKIE_NAME_STATE)
-    return {"redirect": "/"}
-
-
 @api_router.post("/auth/logout")
 async def auth_logout(response: Response) -> Dict[str, str]:
     """Log out - clear the auth cookie."""
@@ -448,7 +391,7 @@ async def auth_login(response: Response) -> Dict[str, str]:
     response.set_cookie(
         key=AUTH_COOKIE_NAME_STATE,
         value=state,
-        httponly=False,
+        httponly=True,
         samesite="lax",
         secure=False,
         max_age=600,  # 10 minutes - matches auth flow timeout
@@ -458,6 +401,94 @@ async def auth_login(response: Response) -> Dict[str, str]:
     auth_url = f"{KEYCLOAK_URL}/realms/{KEYCLOAK_REALM}/protocol/openid-connect/auth"                f"?client_id={KEYCLOAK_CLIENT_ID}"                f"&redirect_uri={os.environ.get('FRONTEND_URL', 'http://localhost:5173')}/auth/callback"                f"&response_type=code"                f"&scope=openid profile email"                f"&code_challenge={code_challenge}"                f"&code_challenge_method=S256"                f"&state={state}"
 
     response = RedirectResponse(url=auth_url)
+@api_router.get("/auth/callback")
+async def auth_callback(request: Request, response: Response) -> Dict[str, str]:
+    """Handle Keycloak OAuth2 authorization-code callback with PKCE.
+
+    Exchanges the authorization code for tokens, validates PKCE,
+    decodes the ID token, and sets the HttpOnly session cookie.
+    """
+    from app.auth import (
+        KEYCLOAK_URL,
+        KEYCLOAK_REALM,
+        KEYCLOAK_CLIENT_ID,
+        KEYCLOAK_CLIENT_SECRET,
+        OIDC_ISSUER,
+        OIDC_AUDIENCE,
+        AUTH_COOKIE_NAME,
+        _retrieve_pkce_verifier,
+    )
+    import jwt
+    import os
+    import httpx
+
+    code = request.query_params.get("code")
+    state = request.query_params.get("state")
+    stored_state = request.cookies.get(AUTH_COOKIE_NAME_STATE)
+
+    if not code or not state or not stored_state or state != stored_state:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid callback parameters - CSRF state mismatch",
+        )
+
+    # Retrieve PKCE code verifier
+    code_verifier = _retrieve_pkce_verifier(state)
+    if not code_verifier:
+        raise HTTPException(
+            status_code=400,
+            detail="PKCE code verifier expired or mismatched",
+        )
+
+    # Exchange authorization code for tokens
+    token_url = f"{OIDC_ISSUER}/protocol/openid-connect/token"
+    async with httpx.AsyncClient() as async_client:
+        token_response = await async_client.post(
+            token_url,
+            data={
+                "grant_type": "authorization_code",
+                "code": code,
+                "client_id": KEYCLOAK_CLIENT_ID,
+                "client_secret": KEYCLOAK_CLIENT_SECRET,
+                "code_verifier": code_verifier,
+                "redirect_uri": os.environ.get("FRONTEND_URL", "http://localhost:5173") + "/auth/callback",
+            },
+            timeout=30.0,
+        )
+    if token_response.status_code != 200:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Token exchange failed: {token_response.text}",
+        )
+    tokens = token_response.json()
+    id_token = tokens.get("id_token")
+    if not id_token:
+        raise HTTPException(status_code=400, detail="No ID token")
+
+    # Decode ID token (no signature verification for demo)
+    payload = jwt.decode(
+        id_token,
+        options={"verify_signature": False},
+        audience=OIDC_AUDIENCE,
+    )
+
+    # Set the HttpOnly session cookie
+    response.set_cookie(
+        key=AUTH_COOKIE_NAME,
+        value=id_token,
+        httponly=True,
+        samesite="lax",
+        secure=False,  # Set True in production with HTTPS
+        max_age=86400,  # 24 hours
+    )
+
+    # Clear the state cookie
+    response.delete_cookie(AUTH_COOKIE_NAME_STATE)
+
+    return {"status": "authenticated", "redirect_url": os.environ.get("FRONTEND_URL", "http://localhost:5173")}
+
+
+
     return {"redirect_url": auth_url}
 
 # Probing
